@@ -9,6 +9,7 @@
 | `install_cpolar.sh` | 一键安装 cpolar、写入 authtoken、生成 `cpolar.yml`、配置 systemd 开机自启 |
 | `cpolarctl.sh` | 日常运维：启动、停止、重启、状态、日志、编辑配置 |
 | `cpolar-pro.yml` | 配置模板，含专业版全部可选项与注释 |
+| `cpolar.env.example` | 参数配置文件示例，复制为 `cpolar.env` 填写 |
 
 ## 前置条件
 
@@ -30,6 +31,21 @@ CPOLAR_TOKEN=你的token sudo -E bash install_cpolar.sh
 ```
 
 安装脚本会：下载官方客户端 → 写入 authtoken → 生成 `/usr/local/etc/cpolar/cpolar.yml` → `systemctl enable cpolar` → 启动服务 → 打印结果。覆盖已有配置时会自动备份为 `cpolar.yml.bak.<时间戳>`。
+
+### 用配置文件一次性指定所有参数（推荐）
+
+如果不想每次敲一长串命令行参数，把参数写进 `cpolar.env` 即可。脚本默认自动读取同目录的该文件：
+
+```bash
+cp cpolar.env.example cpolar.env
+chmod 600 cpolar.env
+nano cpolar.env          # 填入 token、固定 TCP 地址、域名等
+sudo bash install_cpolar.sh
+```
+
+也可显式指定：`sudo bash install_cpolar.sh --env-file ./my.env`；临时忽略：`--no-env`。命令行参数优先级高于配置文件。
+
+**关于固定 TCP 地址和自定义域名**：这些是 cpolar 服务端分配的资源，必须先在自己的控制台 [预留](https://dashboard.cpolar.com/reserved) 后才会得到具体值。配置文件只负责填写已获取的值（如 `1.tcp.vip.cpolar.cn:20050`），脚本不会代为申请。填好后 SSH 公网地址不再变化，可配合 `~/.ssh/config` 实现免 `-p` 登录。
 
 ## 默认行为
 

@@ -62,6 +62,13 @@ usage() {
   --redirect-https      将 HTTP 请求 301 到 HTTPS
   --config FILE         使用现成 YAML 配置文件（支持 REPLACE_WITH_YOUR_TOKEN 占位符）
   --force-config        允许覆盖已有配置（覆盖前自动备份）
+  --env-file FILE       读取参数配置文件（默认自动读取脚本同目录的 cpolar.env）
+  --no-env              不使用 cpolar.env
+
+配置文件 cpolar.env（CLI 参数优先级高于它）可包含:
+  CPOLAR_TOKEN / CPOLAR_REGION / CPOLAR_SSH_PORT / CPOLAR_SSH_REMOTE_ADDR
+  CPOLAR_NO_SSH / CPOLAR_WEB_PORT / CPOLAR_DOMAIN / CPOLAR_SUBDOMAIN
+  CPOLAR_CRT / CPOLAR_KEY / CPOLAR_BIND_TLS / CPOLAR_WEB_AUTH / CPOLAR_REDIRECT_HTTPS
 
 环境变量:
   CPOLAR_TOKEN          非交互场景下提供 authtoken
@@ -74,6 +81,36 @@ usage() {
 注意: IP 白名单由 cpolar 服务端执行，只能在控制台“验证”页维护，不属于 cpolar.yml 配置项。
 EOF
 }
+
+# ---------- 预扫描：确定配置文件路径 ----------
+ENV_FILE=""
+ENV_FILE_SET=0
+PRE_ARGS=("$@")
+i=0
+while (( i < ${#PRE_ARGS[@]} )); do
+  case "${PRE_ARGS[$i]}" in
+    --env-file)
+      (( i+1 < ${#PRE_ARGS[@]} )) || die "--env-file 缺少参数"
+      ENV_FILE="${PRE_ARGS[$((i+1))]}"
+      ENV_FILE_SET=1
+      i=$((i+2))
+      ;;
+    --env-file=*)
+      ENV_FILE="${PRE_ARGS[$i]#*=}"
+      ENV_FILE_SET=1
+      i=$((i+1))
+      ;;
+    --no-env)
+      ENV_FILE=""
+      ENV_FILE_SET=1
+      i=$((i+1))
+      ;;
+    *) i=$((i+1)) ;;
+  esac
+done
+if (( ! ENV_FILE_SET )) && [[ -f "$SCRIPT_DIR/cpolar.env" ]]; then
+  ENV_FILE="$SCRIPT_DIR/cpolar.env"
+fi
 
 # ---------- 参数解析 ----------
 TOKEN="${CPOLAR_TOKEN:-}"
@@ -98,6 +135,48 @@ WEB_AUTH=""
 REDIRECT_HTTPS=0
 CUSTOM_CONFIG=""
 GEN_FLAGS_USED=0
+
+# ---------- 加载配置文件（CLI 参数随后覆盖） ----------
+if [[ -n "$ENV_FILE" ]]; then
+  if [[ ! -f "$ENV_FILE" ]]; then
+    die "配置文件不存在: $ENV_FILE"
+  fi
+  log "加载配置文件: $ENV_FILE"
+  # 只接受白名单变量，避免配置文件执行任意代码
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%%#*}"                       # 去掉行尾注释
+    line="${line#"${line%%[![:space:]]*}"}"  # 去前导空格
+    line="${line%"${line##*[![:space:]]}"}"  # 去尾部空格
+    [[ -z "$line" || "$line" != *=* ]] && continue
+    key="${line%%=*}"
+    key="${key%"${key##*[![:space:]]}"}"
+    val="${line#*=}"
+    val="${val#"${val%%[![:space:]]*}"}"
+    val="${val%"${val##*[![:space:]]}"}"
+    # 去掉成对引号
+    if [[ "$val" == \"*\" || "$val" == \'*\' ]]; then
+      val="${val:1:${#val}-2}"
+    fi
+    case "$key" in
+      CPOLAR_TOKEN)         TOKEN="$val" ;;
+      CPOLAR_SOURCE)        SOURCE="$val" ;;
+      CPOLAR_VERSION)       VERSION="$val" ;;
+      CPOLAR_REGION)        REGION="$val"; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)) ;;
+      CPOLAR_SSH_PORT)      SSH_PORT="$val"; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)) ;;
+      CPOLAR_SSH_REMOTE_ADDR) SSH_REMOTE_ADDR="$val"; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)) ;;
+      CPOLAR_NO_SSH)        [[ "$val" == "1" || "$val" == "true" ]] && ENABLE_SSH=0 ;;
+      CPOLAR_WEB_PORT)      WEB_PORT="$val"; WEB_PORT_SET=1; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)) ;;
+      CPOLAR_DOMAIN)        WEB_DOMAIN="$val"; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)) ;;
+      CPOLAR_SUBDOMAIN)     WEB_SUBDOMAIN="$val"; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)) ;;
+      CPOLAR_CRT)           CRT_PATH="$val"; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)) ;;
+      CPOLAR_KEY)           KEY_PATH="$val"; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)) ;;
+      CPOLAR_BIND_TLS)      BIND_TLS="$val"; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)) ;;
+      CPOLAR_WEB_AUTH)      WEB_AUTH="$val"; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)) ;;
+      CPOLAR_REDIRECT_HTTPS) [[ "$val" == "1" || "$val" == "true" ]] && REDIRECT_HTTPS=1 ;;
+      *) warn "配置文件中的未知键，已忽略: $key" ;;
+    esac
+  done < "$ENV_FILE"
+fi
 
 while (($#)); do
   case "$1" in
@@ -136,6 +215,9 @@ while (($#)); do
     --config) need_arg "$@"; CUSTOM_CONFIG="$2"; shift 2 ;;
     --config=*) CUSTOM_CONFIG="${1#*=}"; shift ;;
     --force-config) FORCE_CONFIG=1; shift ;;
+    --env-file) need_arg "$@"; shift 2 ;;   # 已在预扫描处理
+    --env-file=*) shift ;;                  # 已在预扫描处理
+    --no-env) shift ;;                      # 已在预扫描处理（见下方清空逻辑）
     -h|--help) usage; exit 0 ;;
     *) die "未知参数: $1（使用 --help 查看用法）" ;;
   esac
