@@ -44,7 +44,89 @@ sudo bash install_cpolar.sh
 
 也可显式指定：`sudo bash install_cpolar.sh --env-file ./my.env`；临时忽略：`--no-env`。命令行参数优先级高于配置文件。
 
-**关于固定 TCP 地址和自定义域名**：这些是 cpolar 服务端分配的资源，必须先在自己的控制台 [预留](https://dashboard.cpolar.com/reserved) 后才会得到具体值。配置文件只负责填写已获取的值（如 `1.tcp.vip.cpolar.cn:20050`），脚本不会代为申请。填好后 SSH 公网地址不再变化，可配合 `~/.ssh/config` 实现免 `-p` 登录。
+## 开通后如何使用（完整流程）
+
+开通 cpolar 账号并预留好资源后，按下面六步即可从零用到实际连接。
+
+### 第 1 步：在控制台开通 / 预留资源
+
+1. 登录 https://dashboard.cpolar.com
+2. 左侧「验证」页复制 **authtoken**。
+3. 左侧「预留」页创建需要的资源：
+   - **保留 TCP 地址**：拿到一个固定公网地址，如 `1.tcp.vip.cpolar.cn:20050`。SSH 用它后地址不再变化。
+   - **保留自定义域名**：填入你自己的域名（如 `demo.example.com`），控制台会给出一条 CNAME 记录值。
+4. 若用自定义域名，到你的 DNS 服务商处添加一条 CNAME 记录，把域名指向第 3 步拿到的 CNAME 值，等待解析生效（可用 `ping demo.example.com` 验证）。
+
+### 第 2 步：把开通的信息填入配置文件
+
+```bash
+cd cpolar-linux-setup
+cp cpolar.env.example cpolar.env
+chmod 600 cpolar.env
+nano cpolar.env
+```
+
+按需填写：
+
+```bash
+CPOLAR_TOKEN=你的authtoken
+CPOLAR_SSH_REMOTE_ADDR=1.tcp.vip.cpolar.cn:20050   # 第 1 步预留的固定 TCP 地址
+CPOLAR_DOMAIN=demo.example.com                     # 若开通了自定义域名（Website 用）
+CPOLAR_WEB_PORT=8080                               # 需要 Website 隧道时才填，默认 0 不启用
+```
+
+**注意**：固定 TCP 地址和域名是 cpolar 服务端分配的资源，必须先在第 1 步预留才会得到具体值。配置文件只负责填写已获取的值，脚本不会代为申请。
+
+### 第 3 步：应用配置
+
+- **尚未安装 cpolar**：直接运行 `sudo bash install_cpolar.sh`，脚本读取 `cpolar.env` 完成全部安装与配置。
+- **已安装，只是改了参数**：重新运行一次 `sudo bash install_cpolar.sh`（会自动备份原配置并重新生成），或手动编辑 `/usr/local/etc/cpolar/cpolar.yml` 后执行 `sudo bash cpolarctl.sh restart`。
+
+仅 `cpolar.env` 文件本身的改动不会自动生效，必须重新执行安装脚本或重启服务。
+
+### 第 4 步：验证隧道在线
+
+```bash
+systemctl is-active cpolar          # 应返回 active
+sudo bash cpolarctl.sh status       # 查看服务状态
+sudo bash cpolarctl.sh url          # 打印状态页与本地 Web UI 地址
+```
+
+再到 https://dashboard.cpolar.com/status 查看「在线隧道列表」，确认 ssh（以及可选的 website）显示为在线。
+
+### 第 5 步：实际连接使用
+
+**SSH 远程登录**（用户名是设备上的系统用户，不是 cpolar 账号）：
+
+仅开通固定 TCP 地址时：
+
+```bash
+ssh run@1.tcp.vip.cpolar.cn -p 20050
+```
+
+想免输 `-p`，在**你自己的客户端机器**上写 `~/.ssh/config`：
+
+```text
+Host myserver
+    HostName 1.tcp.vip.cpolar.cn
+    Port 20050
+    User run
+    IdentityFile ~/.ssh/id_ed25519
+```
+
+之后执行 `ssh myserver` 即可。若还想用自己的域名代替长地址，把域名 CNAME 指向 `1.tcp.vip.cpolar.cn`，并将 `HostName` 改为你的域名（`Port` 仍需保留，因为 SSH 默认连 22）。
+
+**Website 访问**（若第 2 步启用了 `CPOLAR_WEB_PORT`）：
+
+浏览器访问状态页中 website 隧道给出的地址；若配了自定义域名则访问 `https://demo.example.com`。注意它转发到本地 8080，需确保该端口上有服务在运行。
+
+### 第 6 步：确认开机自启
+
+```bash
+systemctl is-enabled cpolar         # 返回 enabled 表示会开机自启
+```
+
+若返回 `disabled`，执行 `sudo systemctl enable cpolar`。用 `sudo bash cpolarctl.sh start` 启动也是同样效果（`enable --now`）。
 
 ## 默认行为
 
@@ -58,43 +140,20 @@ sudo bash install_cpolar.sh --web-port 8080
 
 使用 `--domain`、`--subdomain`、`--crt`、`--key`、`--bind-tls`、`--web-auth`、`--redirect-https` 等 Website 专属参数时，脚本会自动启用 8080，无需再加 `--web-port`。
 
-## 使用方法
-
-### 服务管理
+## 服务管理命令
 
 ```bash
 sudo bash cpolarctl.sh start     # 启动并设置开机自启
-sudo bash cpolarctl.sh status    # 查看状态
+sudo bash cpolarctl.sh stop      # 停止服务
 sudo bash cpolarctl.sh restart   # 改完配置后重启
+sudo bash cpolarctl.sh status    # 查看状态
 sudo bash cpolarctl.sh logs      # 实时日志
 sudo bash cpolarctl.sh config    # 编辑 cpolar.yml
 sudo bash cpolarctl.sh url       # 打印状态页与本地 Web UI 地址
 ```
 
-### 查看公网地址
-
 - 在线隧道列表：https://dashboard.cpolar.com/status
 - 本地管理界面：`http://<设备IP>:9200`，用 cpolar 账号登录
-
-### SSH 远程登录
-
-用户名是**设备上的系统用户**，不是 cpolar 账号。假设状态页显示 `tcp://23.tcp.cpolar.top:13098`：
-
-```bash
-ssh run@23.tcp.cpolar.top -p 13098
-```
-
-若已配置固定 TCP 地址（如 `1.tcp.vip.cpolar.cn:20050`），地址将不再变化，可直接写进 `~/.ssh/config` 实现免 `-p` 登录：
-
-```text
-Host myserver
-    HostName 1.tcp.vip.cpolar.cn
-    Port 20050
-    User run
-    IdentityFile ~/.ssh/id_ed25519
-```
-
-之后执行 `ssh myserver` 即可。注意：`hostname` 字段在 cpolar 中只对 HTTP/TLS 隧道有效，TCP 隧道用 `remote_addr`。
 
 ## 专业版配置要点
 
@@ -123,7 +182,7 @@ tunnels:
 ## 常见问题
 
 **systemd 提示 `Special user nobody configured, this is not safe!`**
-这是新版 systemd 对 cpolar 官方 unit 使用 `User=nobody` 的安全提醒，不影响运行。如需消除，可用 systemd drop-in 改为专用用户（见下方命令）。
+这是新版 systemd 对 cpolar 官方 unit 使用 `User=nobody` 的安全提醒，不影响运行。如需消除，可用 systemd drop-in 改为专用用户：
 
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin cpolar
@@ -140,7 +199,10 @@ sudo systemctl restart cpolar
 ```
 
 **SSH 连不上**
-依次检查：服务是否 `active` → 状态页隧道是否在线 → 设备本机 `ssh localhost` 是否通 → 用户名是否为系统用户。
+依次检查：服务是否 `active` → 状态页隧道是否在线 → 设备本机 `ssh localhost` 是否通 → 用户名是否为系统用户 → 端口是否为状态页显示的公网端口。
+
+**改了 cpolar.env 没生效**
+`cpolar.env` 只被安装脚本读取，需重新运行 `sudo bash install_cpolar.sh` 或直接编辑 `cpolar.yml` 后重启服务。
 
 **卸载**
 
@@ -153,6 +215,7 @@ sudo bash install_cpolar.sh --uninstall
 - SSH 暴露公网后，改用密钥登录并禁用密码认证。
 - 在控制台配置 IP 白名单，只允许自己的出口 IP。
 - 定期轮换 authtoken。
+- `cpolar.env` 含 token，权限设为 600，且不要提交到公开仓库（仓库中只保留 `.example`）。
 
 ## 官方资料
 
