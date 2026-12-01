@@ -84,7 +84,20 @@ case "$ACTION" in
     ;;
   config)
     [[ -f "$CONFIG_FILE" ]] || die "配置文件不存在: $CONFIG_FILE"
-    "${EDITOR:-nano}" "$CONFIG_FILE"
+    # 优先用 EDITOR，否则依次探测常见编辑器，避免 nano 未安装时报错
+    EDITOR_BIN=""
+    if [[ -n "${EDITOR:-}" ]] && command -v "$EDITOR" >/dev/null 2>&1; then
+      EDITOR_BIN="$EDITOR"
+    else
+      for candidate in nano vim vi; do
+        if command -v "$candidate" >/dev/null 2>&1; then
+          EDITOR_BIN="$candidate"
+          break
+        fi
+      done
+    fi
+    [[ -n "$EDITOR_BIN" ]] || die "未找到可用编辑器（nano/vim/vi）。请设置 EDITOR，或手动执行: vi $CONFIG_FILE"
+    "$EDITOR_BIN" "$CONFIG_FILE"
     warn "修改配置后请执行: sudo bash $SCRIPT_PATH restart"
     ;;
   url)
