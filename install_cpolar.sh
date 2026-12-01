@@ -5,7 +5,7 @@
 # 配置模板：同目录 cpolar-pro.yml（可通过 --config 使用）
 #
 # 用法示例：
-#   sudo bash install_cpolar.sh                                    # 默认：SSH(22) + Website(8080)
+#   sudo bash install_cpolar.sh                                    # 默认：仅 SSH(22)，不创建 Website
 #   CPOLAR_TOKEN=xxxx sudo -E bash install_cpolar.sh                # 非交互传入 token
 #   sudo bash install_cpolar.sh --ssh-remote-addr 1.tcp.vip.cpolar.cn:20050
 #   sudo bash install_cpolar.sh --domain demo.example.com --crt /etc/ssl/a.crt --key /etc/ssl/a.key
@@ -52,7 +52,7 @@ usage() {
   --ssh-port PORT       SSH 本地端口，默认 22
   --ssh-remote-addr ADDR 保留的公网 TCP 地址，如 1.tcp.vip.cpolar.cn:20050
   --no-ssh              禁用 SSH 隧道（不推荐）
-  --web-port PORT       Website 本地端口，默认 8080；设为 0 表示不创建该隧道
+  --web-port PORT       Website 本地端口，默认 0（不创建）；设为 8080 表示启用 Website 隧道
   --domain DOMAIN       自定义域名（需先在控制台预留并配置 CNAME），如 demo.example.com
   --subdomain NAME      保留子域名，如 dev（与 --domain 二选一）
   --crt PATH            端到端 TLS 证书 PEM 路径（需与 --key 同时提供）
@@ -87,7 +87,8 @@ REGION="cn_vip"
 SSH_PORT="22"
 SSH_REMOTE_ADDR=""
 ENABLE_SSH=1
-WEB_PORT="8080"
+WEB_PORT="0"
+WEB_PORT_SET=0
 WEB_DOMAIN=""
 WEB_SUBDOMAIN=""
 CRT_PATH=""
@@ -117,8 +118,8 @@ while (($#)); do
     --ssh-remote-addr) need_arg "$@"; SSH_REMOTE_ADDR="$2"; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)); shift 2 ;;
     --ssh-remote-addr=*) SSH_REMOTE_ADDR="${1#*=}"; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)); shift ;;
     --no-ssh) ENABLE_SSH=0; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)); shift ;;
-    --web-port) need_arg "$@"; WEB_PORT="$2"; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)); shift 2 ;;
-    --web-port=*) WEB_PORT="${1#*=}"; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)); shift ;;
+    --web-port) need_arg "$@"; WEB_PORT="$2"; WEB_PORT_SET=1; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)); shift 2 ;;
+    --web-port=*) WEB_PORT="${1#*=}"; WEB_PORT_SET=1; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)); shift ;;
     --domain) need_arg "$@"; WEB_DOMAIN="$2"; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)); shift 2 ;;
     --domain=*) WEB_DOMAIN="${1#*=}"; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)); shift ;;
     --subdomain) need_arg "$@"; WEB_SUBDOMAIN="$2"; GEN_FLAGS_USED=$((GEN_FLAGS_USED+1)); shift 2 ;;
@@ -150,6 +151,12 @@ valid_region() { case "$1" in us|cn|cn_vip|cn_top|cn_vip_top|hk|eu|ap|au) return
 valid_domain() { [[ "$1" =~ ^(\*\.)?[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$ ]]; }
 valid_subdomain() { [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]; }
 valid_remote_addr() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*:[0-9]+$ ]]; }
+
+# 使用 website 相关参数但未显式设置端口时，自动启用默认 8080 隧道
+if (( ! WEB_PORT_SET )) && { [[ -n "$WEB_DOMAIN" || -n "$WEB_SUBDOMAIN" || -n "$CRT_PATH" || -n "$KEY_PATH" || -n "$BIND_TLS" || -n "$WEB_AUTH" ]] || (( REDIRECT_HTTPS )); }; then
+  WEB_PORT="8080"
+  log "检测到 Website 相关参数，自动启用 website 隧道（本地 8080）"
+fi
 
 valid_region "$REGION" || die "--region 不支持: $REGION"
 valid_port "$SSH_PORT" || die "--ssh-port 必须是 1-65535 的数字"
@@ -379,6 +386,14 @@ fi
 
 # ---------- 完成提示 ----------
 LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+if (( ENABLE_SSH )); then
+  TUNNEL_SUMMARY="SSH(local $SSH_PORT/tcp)"
+else
+  TUNNEL_SUMMARY="SSH(未启用)"
+fi
+if (( WEB_PORT > 0 )); then
+  TUNNEL_SUMMARY+=", Website(local $WEB_PORT/http)"
+fi
 if (( ENABLE_SSH )) && [[ -n "$SSH_REMOTE_ADDR" ]]; then
   SSH_HOST="${SSH_REMOTE_ADDR%:*}"
   SSH_PUB_PORT="${SSH_REMOTE_ADDR##*:}"
@@ -398,7 +413,7 @@ ${C_GREEN}cpolar 安装与配置完成${C_RESET}
   本地 Web UI   : http://127.0.0.1:9200 （或 http://${LAN_IP:-<局域网IP>}:9200 ，用 cpolar 账号登录）
   在线状态查看  : $STATUS_URL
   预留域名/TCP  : $RESERVE_URL
-  隧道          : SSH(local $SSH_PORT/tcp)${WEB_PORT:+, Website(local $WEB_PORT/http)}
+  隧道          : $TUNNEL_SUMMARY
   远程 SSH      : $SSH_LINE
 
 常用命令:

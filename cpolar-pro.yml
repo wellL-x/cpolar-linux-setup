@@ -33,28 +33,28 @@ tunnels:
     #            User username
     # 原因：SSH 默认连 22 端口，而 cpolar TCP 隧道的公网端口通常不是 22。
 
-  # ============ 默认启用：Website ============
-  website:
-    proto: http
-    addr: 8080
-    region: cn_vip
-    # --- 二级子域名（需在控制台预留，二选一）---
-    # subdomain: dev
-    # --- 自定义域名（需在控制台预留域名并配置 CNAME，二选一）---
-    # hostname: demo.example.com
-    # --- 端到端 TLS：使用自己的证书，解决 HTTPS 证书不匹配 ---
-    # crt: /etc/ssl/certs/example.crt
-    # key: /etc/ssl/private/example.key
-    # --- 是否绑定 TLS 端点: true / false / both ---
-    # bind_tls: both
-    # --- HTTP Basic Auth ---
-    # auth: "demo:secret"
-    # --- HTTP 自动跳转 HTTPS ---
-    # redirect_https: true
-    # --- 监听 HTTP 请求（Web UI 的流量检查）---
-    # inspect: false
-    # --- 重写 Host 头（虚拟主机场景）---
-    # host_header: demo.example.com
+  # ============ 可选：Website（默认不启用，需要时取消注释）============
+  # website:
+  #   proto: http
+  #   addr: 8080
+  #   region: cn_vip
+  #   # --- 二级子域名（需在控制台预留，二选一）---
+  #   subdomain: dev
+  #   # --- 自定义域名（需在控制台预留域名并配置 CNAME，二选一）---
+  #   hostname: demo.example.com
+  #   # --- 端到端 TLS：使用自己的证书，解决 HTTPS 证书不匹配 ---
+  #   crt: /etc/ssl/certs/example.crt
+  #   key: /etc/ssl/private/example.key
+  #   # --- 是否绑定 TLS 端点: true / false / both ---
+  #   bind_tls: both
+  #   # --- HTTP Basic Auth ---
+  #   auth: "demo:secret"
+  #   # --- HTTP 自动跳转 HTTPS ---
+  #   redirect_https: true
+  #   # --- 监听 HTTP 请求（Web UI 的流量检查）---
+  #   inspect: false
+  #   # --- 重写 Host 头（虚拟主机场景）---
+  #   host_header: demo.example.com
 
   # ============ 专业版示例：独立自定义域名隧道 ============
   # custom-domain:
