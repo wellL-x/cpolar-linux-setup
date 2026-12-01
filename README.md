@@ -6,8 +6,8 @@
 
 | 文件 | 用途 |
 |---|---|
-| `install_cpolar.sh` | 一键安装 cpolar、写入 authtoken、生成 `cpolar.yml`、配置 systemd 开机自启 |
-| `cpolarctl.sh` | 日常运维：启动、停止、重启、状态、日志、编辑配置 |
+| `install_cpolar.sh` | 仅负责安装：下载客户端、写入 authtoken、装 systemd 服务，最后调用 `cpolarctl.sh` 完成首次配置 |
+| `cpolarctl.sh` | 配置与运维：读取 `cpolar.env` 生成 `cpolar.yml`、备份、启动/停止/重启、状态、日志 |
 | `cpolar.env.example` | 参数配置文件示例，复制为 `cpolar.env` 填写 |
 
 ## 前置条件
@@ -29,7 +29,9 @@ sudo bash install_cpolar.sh
 CPOLAR_TOKEN=你的token sudo -E bash install_cpolar.sh
 ```
 
-安装脚本会：下载官方客户端 → 写入 authtoken → 生成 `/usr/local/etc/cpolar/cpolar.yml` → `systemctl enable cpolar` → 启动服务 → 打印结果。覆盖已有配置时会自动备份为 `cpolar.yml.bak.<时间戳>`。
+安装脚本会：下载官方客户端 → 写入 authtoken → 调用 `cpolarctl.sh` 生成 `/usr/local/etc/cpolar/cpolar.yml` 并启动服务 → 打印结果。覆盖已有配置时会自动备份为 `cpolar.yml.bak.<时间戳>`。
+
+**职责划分**：`install_cpolar.sh` 只管安装；所有配置相关操作（读取 `cpolar.env`、生成 `cpolar.yml`、重启生效）都在 `cpolarctl.sh`。因此改完配置**不需要重跑安装脚本**，只需 `cpolarctl.sh restart`。
 
 ### 用配置文件一次性指定所有参数（推荐）
 
@@ -79,10 +81,10 @@ CPOLAR_WEB_PORT=8080                               # 需要 Website 隧道时才
 
 ### 第 3 步：应用配置
 
-- **尚未安装 cpolar**：直接运行 `sudo bash install_cpolar.sh`，脚本读取 `cpolar.env` 完成全部安装与配置。
-- **已安装，只是改了参数**：重新运行一次 `sudo bash install_cpolar.sh`（会自动备份原配置并重新生成），或手动编辑 `/usr/local/etc/cpolar/cpolar.yml` 后执行 `sudo bash cpolarctl.sh restart`。
+- **尚未安装 cpolar**：运行 `sudo bash install_cpolar.sh`，它只负责安装客户端和认证，并调用 `cpolarctl.sh` 按 `cpolar.env` 完成首次配置与启动。
+- **已安装，只是改了参数**：只需执行 `sudo bash cpolarctl.sh restart`——它会读取 `cpolar.env` 重新生成 `cpolar.yml`（自动备份原文件）并重启服务。**不需要重跑安装脚本。**
 
-仅 `cpolar.env` 文件本身的改动不会自动生效，必须重新执行安装脚本或重启服务。
+只改 `cpolar.env` 文件本身不会立即生效，必须执行 `cpolarctl.sh restart`（或 `cpolarctl.sh apply --no-restart` 只生成配置、稍后再重启）。
 
 ### 第 4 步：验证隧道在线
 
@@ -143,13 +145,16 @@ sudo bash install_cpolar.sh --web-port 8080
 ## 服务管理命令
 
 ```bash
-sudo bash cpolarctl.sh start     # 启动并设置开机自启
-sudo bash cpolarctl.sh stop      # 停止服务
-sudo bash cpolarctl.sh restart   # 改完配置后重启
-sudo bash cpolarctl.sh status    # 查看状态
-sudo bash cpolarctl.sh logs      # 实时日志
-sudo bash cpolarctl.sh config    # 编辑 cpolar.yml
-sudo bash cpolarctl.sh url       # 打印状态页与本地 Web UI 地址
+sudo bash cpolarctl.sh start        # 启动并设置开机自启
+sudo bash cpolarctl.sh stop         # 停止服务
+sudo bash cpolarctl.sh restart      # 按 cpolar.env 重新生成配置并重启（改配置后用这个）
+sudo bash cpolarctl.sh apply        # 同上，显式应用配置
+sudo bash cpolarctl.sh apply --no-restart  # 只生成配置，不重启
+sudo bash cpolarctl.sh status       # 查看状态
+sudo bash cpolarctl.sh logs         # 实时日志
+sudo bash cpolarctl.sh config-env   # 编辑 cpolar.env（参数文件）
+sudo bash cpolarctl.sh config       # 直接编辑 cpolar.yml（若有 cpolar.env，restart 会覆盖）
+sudo bash cpolarctl.sh url          # 打印状态页与本地 Web UI 地址
 ```
 
 - 在线隧道列表：https://dashboard.cpolar.com/status
@@ -157,7 +162,7 @@ sudo bash cpolarctl.sh url       # 打印状态页与本地 Web UI 地址
 
 ## 专业版配置要点
 
-编辑 `/usr/local/etc/cpolar/cpolar.yml` 后必须 `sudo bash cpolarctl.sh restart`。
+所有隧道配置都通过 `cpolar.env` 填写，再由 `cpolarctl.sh` 生成 `cpolar.yml`。若直接编辑 `cpolar.yml`，注意存在 `cpolar.env` 时 `restart` 会用后者覆盖手动修改。生成后的配置结构如下：
 
 ```yaml
 authtoken: xxxxxxxx
@@ -202,7 +207,7 @@ sudo systemctl restart cpolar
 依次检查：服务是否 `active` → 状态页隧道是否在线 → 设备本机 `ssh localhost` 是否通 → 用户名是否为系统用户 → 端口是否为状态页显示的公网端口。
 
 **改了 cpolar.env 没生效**
-`cpolar.env` 只被安装脚本读取，需重新运行 `sudo bash install_cpolar.sh` 或直接编辑 `cpolar.yml` 后重启服务。
+`cpolar.env` 由 `cpolarctl.sh` 读取，执行 `sudo bash cpolarctl.sh restart` 即可重新生成配置并生效。只改文件不重启不会生效。
 
 **卸载**
 

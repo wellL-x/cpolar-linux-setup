@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# cpolar Linux 安装与配置脚本（专业版/自定义域名/固定 TCP 地址）
-# 流程：安装客户端 -> authtoken 认证 -> 写入 cpolar.yml -> 开机自启 -> 启动服务 -> 验证状态
+# cpolar Linux 安装脚本（仅负责安装）
+# 职责：安装客户端 -> authtoken 认证 -> 调用 cpolarctl.sh 生成配置并启动
+# 配置的生成与应用在 cpolarctl.sh 中，改 cpolar.env 后只需 cpolarctl.sh restart
 # 官方文档：https://www.cpolar.com/docs#configuration-file
 # 参数文件：同目录 cpolar.env（由 cpolar.env.example 复制而来，可自动读取）
 #
@@ -344,104 +345,11 @@ fi
 log "通过官方命令写入 authtoken"
 cpolar authtoken "$TOKEN"
 
-# ---------- 生成 / 写入 cpolar.yml ----------
-generate_config() {
-  local target="$1"
-  {
-    printf '# cpolar 配置文件（由 install_cpolar.sh 生成）\n'
-    printf '# 配置参考: https://www.cpolar.com/docs#configuration-file\n\n'
-    printf 'authtoken: %s\n' "$TOKEN"
-    printf 'region: %s\n\n' "$REGION"
-    printf 'tunnels:\n'
+# ---------- 生成配置并启动：委托给 cpolarctl.sh ----------
+CTL_SCRIPT="$SCRIPT_DIR/cpolarctl.sh"
+[[ -f "$CTL_SCRIPT" ]] || die "未找到 $CTL_SCRIPT，请确保两个脚本在同一目录"
 
-    if (( ENABLE_SSH )); then
-      printf '  ssh:\n'
-      printf '    proto: tcp\n'
-      printf '    addr: %s\n' "$SSH_PORT"
-      printf '    region: %s\n' "$REGION"
-      [[ -n "$SSH_REMOTE_ADDR" ]] && printf '    remote_addr: %s\n' "$SSH_REMOTE_ADDR"
-      printf '\n'
-    fi
-
-    if (( WEB_PORT > 0 )); then
-      printf '  website:\n'
-      printf '    proto: http\n'
-      printf '    addr: %s\n' "$WEB_PORT"
-      printf '    region: %s\n' "$REGION"
-      [[ -n "$WEB_DOMAIN" ]] && printf '    hostname: %s\n' "$WEB_DOMAIN"
-      [[ -n "$WEB_SUBDOMAIN" ]] && printf '    subdomain: %s\n' "$WEB_SUBDOMAIN"
-      if [[ -n "$CRT_PATH" ]]; then
-        printf '    crt: %s\n' "$CRT_PATH"
-        printf '    key: %s\n' "$KEY_PATH"
-      fi
-      [[ -n "$BIND_TLS" ]] && printf '    bind_tls: %s\n' "$BIND_TLS"
-      [[ -n "$WEB_AUTH" ]] && printf '    auth: "%s"\n' "$WEB_AUTH"
-      (( REDIRECT_HTTPS )) && printf '    redirect_https: true\n'
-      printf '\n'
-    fi
-
-    cat <<'COMMENTS'
-  # ---- 专业版可选隧道示例（取消注释并按需修改，然后重启服务）----
-  # custom-domain:
-  #   proto: http
-  #   addr: 8080
-  #   hostname: demo.example.com
-  #   region: cn_vip
-  #   crt: /etc/ssl/certs/example.crt
-  #   key: /etc/ssl/private/example.key
-  #   bind_tls: both
-  #
-  # 端到端 TLS（本地服务本身是 HTTPS 时）:
-  # secure-app:
-  #   proto: http
-  #   addr: 443
-  #   hostname: secure.example.com
-  #   crt: /etc/ssl/certs/example.crt
-  #   key: /etc/ssl/private/example.key
-  #
-  # 说明: IP 白名单由 cpolar 服务端强制执行，只能在控制台“验证”页维护，
-  #       不是 cpolar.yml 的配置项: https://dashboard.cpolar.com/auth
-COMMENTS
-  } > "$target"
-}
-
-NEW_CONFIG="$TMP_DIR/cpolar.yml.new"
-if [[ -n "$CUSTOM_CONFIG" ]]; then
-  log "使用指定配置文件: $CUSTOM_CONFIG"
-  cp "$CUSTOM_CONFIG" "$NEW_CONFIG"
-  if grep -q '^authtoken:[[:space:]]*REPLACE_WITH_YOUR_TOKEN' "$NEW_CONFIG"; then
-    sed -i "s|^authtoken:.*|authtoken: $TOKEN|" "$NEW_CONFIG"
-  fi
-else
-  log "生成 cpolar.yml（SSH 默认开启，地区: $REGION）"
-  generate_config "$NEW_CONFIG"
-fi
-
-if [[ -f "$CONFIG_FILE" ]]; then
-  if (( ! FORCE_CONFIG )); then
-    BACKUP="${CONFIG_FILE}.bak.$(date +%Y%m%d%H%M%S)"
-    cp -p "$CONFIG_FILE" "$BACKUP"
-    warn "已备份原有配置文件: $BACKUP"
-  else
-    warn "--force-config: 原有配置文件将被覆盖（不备份）"
-  fi
-fi
-
-install -d -m 755 "$(dirname "$CONFIG_FILE")"
-install -m 644 -o root -g root "$NEW_CONFIG" "$CONFIG_FILE"
-
-grep -q '^authtoken:' "$CONFIG_FILE" || die "配置缺少 authtoken"
-grep -q '^tunnels:' "$CONFIG_FILE" || die "配置缺少 tunnels 段"
-if grep -q $'\t' "$CONFIG_FILE"; then
-  warn "配置中包含 TAB 字符，YAML 缩进可能异常"
-fi
-if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' 2>/dev/null; then
-  python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$CONFIG_FILE" \
-    || die "YAML 语法校验失败，请检查: $CONFIG_FILE"
-fi
-log "配置文件已写入: $CONFIG_FILE（权限 644，避免官方默认的 666 全局可写）"
-
-# ---------- 可选隧道测试 ----------
+# 可选隧道测试（在服务启动前进行，避免占用在线进程配额）
 if [[ -n "$TEST_PORT" ]]; then
   command -v timeout >/dev/null 2>&1 || die "隧道测试需要 timeout 命令（coreutils）"
   log "临时测试隧道 cpolar http $TEST_PORT（15 秒后自动退出）"
@@ -449,21 +357,44 @@ if [[ -n "$TEST_PORT" ]]; then
   timeout 15 cpolar http "$TEST_PORT" || true
 fi
 
-# ---------- systemd 服务 ----------
-if (( START_SERVICE )) && command -v systemctl >/dev/null 2>&1; then
-  log "设置开机自启: systemctl enable cpolar"
-  systemctl enable cpolar
-  if systemctl is-active --quiet cpolar; then
-    log "服务已在运行，重启以加载新配置"
-    systemctl restart cpolar
-  else
-    log "启动服务: systemctl start cpolar"
-    systemctl start cpolar
+if [[ -n "$CUSTOM_CONFIG" ]]; then
+  # 兼容旧用法：直接使用指定的 YAML 文件
+  log "使用指定配置文件: $CUSTOM_CONFIG"
+  [[ -f "$CUSTOM_CONFIG" ]] || die "配置文件不存在: $CUSTOM_CONFIG"
+  cp "$CUSTOM_CONFIG" "$TMP_DIR/custom.yml"
+  if grep -q '^authtoken:[[:space:]]*REPLACE_WITH_YOUR_TOKEN' "$TMP_DIR/custom.yml"; then
+    sed -i "s|^authtoken:.*|authtoken: $TOKEN|" "$TMP_DIR/custom.yml"
   fi
-  log "服务状态:"
-  systemctl --no-pager status cpolar || true
+  if [[ -f "$CONFIG_FILE" ]]; then
+    cp -p "$CONFIG_FILE" "${CONFIG_FILE}.bak.$(date +%Y%m%d%H%M%S)"
+  fi
+  install -d -m 755 "$(dirname "$CONFIG_FILE")"
+  install -m 644 -o root -g root "$TMP_DIR/custom.yml" "$CONFIG_FILE"
+  log "配置已写入: $CONFIG_FILE"
+  (( START_SERVICE )) && bash "$CTL_SCRIPT" start
 else
-  warn "已跳过服务启动，可手动执行: systemctl enable --now cpolar"
+  # 把解析后的最终参数写成临时 env，交给 cpolarctl.sh 统一生成配置并启动
+  APPLY_ENV="$TMP_DIR/cpolar.resolved.env"
+  {
+    printf 'CPOLAR_TOKEN=%s\n' "$TOKEN"
+    printf 'CPOLAR_REGION=%s\n' "$REGION"
+    printf 'CPOLAR_SSH_PORT=%s\n' "$SSH_PORT"
+    printf 'CPOLAR_SSH_REMOTE_ADDR=%s\n' "$SSH_REMOTE_ADDR"
+    (( ENABLE_SSH )) || printf 'CPOLAR_NO_SSH=1\n'
+    printf 'CPOLAR_WEB_PORT=%s\n' "$WEB_PORT"
+    printf 'CPOLAR_DOMAIN=%s\n' "$WEB_DOMAIN"
+    printf 'CPOLAR_SUBDOMAIN=%s\n' "$WEB_SUBDOMAIN"
+    printf 'CPOLAR_CRT=%s\n' "$CRT_PATH"
+    printf 'CPOLAR_KEY=%s\n' "$KEY_PATH"
+    printf 'CPOLAR_BIND_TLS=%s\n' "$BIND_TLS"
+    printf 'CPOLAR_WEB_AUTH=%s\n' "$WEB_AUTH"
+    (( REDIRECT_HTTPS )) && printf 'CPOLAR_REDIRECT_HTTPS=1\n'
+  } > "$APPLY_ENV"
+
+  APPLY_ARGS=(apply --env-file "$APPLY_ENV")
+  (( START_SERVICE )) || APPLY_ARGS+=(--no-restart)
+  log "调用 cpolarctl.sh 生成配置并启动服务"
+  bash "$CTL_SCRIPT" "${APPLY_ARGS[@]}"
 fi
 
 # ---------- 完成提示 ----------
@@ -499,12 +430,12 @@ ${C_GREEN}cpolar 安装与配置完成${C_RESET}
   远程 SSH      : $SSH_LINE
 
 常用命令:
-  cpolar version                 查看版本
-  cpolar status                  查看隧道状态
-  systemctl status cpolar        查看服务状态
-  systemctl restart cpolar       修改配置后重启服务
-  cpolar start ssh               单独启动 SSH 隧道
+  sudo bash cpolarctl.sh restart     改完 cpolar.env 后重启（自动应用新配置）
+  sudo bash cpolarctl.sh status      查看服务状态
+  sudo bash cpolarctl.sh logs        查看日志
+  sudo bash cpolarctl.sh config-env  编辑 cpolar.env 参数文件
 
+说明: 配置由 cpolarctl.sh 统一管理，改 cpolar.env 后只需 restart，无需重跑本脚本。
 安全提示:
   SSH 已暴露到公网，请务必使用密钥登录并禁用密码认证；
   IP 白名单请在控制台“验证”页添加（https://dashboard.cpolar.com/auth），该限制不由 cpolar.yml 控制。
