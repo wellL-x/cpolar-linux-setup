@@ -8,7 +8,6 @@
 |---|---|
 | `install_cpolar.sh` | 一键安装 cpolar、写入 authtoken、生成 `cpolar.yml`、配置 systemd 开机自启 |
 | `cpolarctl.sh` | 日常运维：启动、停止、重启、状态、日志、编辑配置 |
-| `cpolar-pro.yml` | 配置模板，含专业版全部可选项与注释 |
 | `cpolar.env.example` | 参数配置文件示例，复制为 `cpolar.env` 填写 |
 
 ## 前置条件
@@ -96,14 +95,6 @@ Host myserver
 ```
 
 之后执行 `ssh myserver` 即可。注意：`hostname` 字段在 cpolar 中只对 HTTP/TLS 隧道有效，TCP 隧道用 `remote_addr`。
-
-### 用配置模板
-
-```bash
-sudo bash install_cpolar.sh --config ./cpolar-pro.yml
-```
-
-模板中的 `REPLACE_WITH_YOUR_TOKEN` 会被自动替换成真实 token。取消注释对应段落即可启用自定义域名、端到端 TLS、Web UI 远程访问等隧道。
 
 ## 专业版配置要点
 

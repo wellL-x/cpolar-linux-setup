@@ -2,14 +2,14 @@
 # cpolar Linux 安装与配置脚本（专业版/自定义域名/固定 TCP 地址）
 # 流程：安装客户端 -> authtoken 认证 -> 写入 cpolar.yml -> 开机自启 -> 启动服务 -> 验证状态
 # 官方文档：https://www.cpolar.com/docs#configuration-file
-# 配置模板：同目录 cpolar-pro.yml（可通过 --config 使用）
+# 参数文件：同目录 cpolar.env（由 cpolar.env.example 复制而来，可自动读取）
 #
 # 用法示例：
 #   sudo bash install_cpolar.sh                                    # 默认：仅 SSH(22)，不创建 Website
+#   cp cpolar.env.example cpolar.env && sudo bash install_cpolar.sh  # 推荐：填好参数文件后一键安装
 #   CPOLAR_TOKEN=xxxx sudo -E bash install_cpolar.sh                # 非交互传入 token
 #   sudo bash install_cpolar.sh --ssh-remote-addr 1.tcp.vip.cpolar.cn:20050
 #   sudo bash install_cpolar.sh --domain demo.example.com --crt /etc/ssl/a.crt --key /etc/ssl/a.key
-#   sudo bash install_cpolar.sh --config ./cpolar-pro.yml
 #   sudo bash install_cpolar.sh --uninstall
 
 set -euo pipefail
