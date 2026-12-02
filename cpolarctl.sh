@@ -34,6 +34,7 @@ usage() {
   apply [FILE] 按配置文件重新生成 cpolar.yml 并重启（FILE 默认 cpolar.env）
               选项: --no-restart 只生成配置不重启
   status      查看服务状态
+  tunnels     查询并打印当前在线隧道的公网地址（本地 4040 接口）
   logs        实时查看服务日志（Ctrl+C 退出）
   enable      仅设置开机自启
   disable     仅取消开机自启
@@ -222,9 +223,81 @@ apply_config() {
       systemctl enable --now "$SERVICE"
     fi
     log "服务已重启"
-    systemctl --no-pager status "$SERVICE" || true
+    # 等待隧道建立，再查询在线公网地址
+    sleep 3
+    show_tunnel_urls
   else
     warn "未重启服务，配置改动尚未生效；执行: sudo bash $SCRIPT_PATH restart"
+  fi
+}
+
+# ---------- 查询在线隧道公网地址（本地 4040 inspect API）----------
+# 注意: 该接口来自 cpolar/ngrok 的本地检查服务，官方文档未公开；
+#       若 4040 未启用或接口变更，本函数会降级提示到状态页查看，不影响主流程。
+show_tunnel_urls() {
+  command -v curl >/dev/null 2>&1 || {
+    warn "未安装 curl，无法查询在线地址；请到 $STATUS_URL 查看"
+    return 0
+  }
+  local body
+  body="$(curl -fsS --max-time 5 http://127.0.0.1:4040/api/tunnels 2>/dev/null)" || {
+    warn "本地 4040 接口不可用（inspect 可能未启用），无法自动获取在线地址"
+    warn "请到 $STATUS_URL 或 http://127.0.0.1:9200 查看在线隧道列表"
+    return 0
+  }
+  [[ -n "$body" ]] || {
+    warn "4040 接口返回为空，请到 $STATUS_URL 查看"
+    return 0
+  }
+
+  local printed=0
+  local parsed
+  # 用 python3 解析 JSON；脚本写入临时文件，避免内联多行字符串在 $( ) 中的解析问题
+  if command -v python3 >/dev/null 2>&1; then
+    local py_script
+    py_script="$(mktemp)"
+    cat > "$py_script" <<'PYEOF'
+import sys, json
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+for t in (d.get("tunnels") or []):
+    if not isinstance(t, dict):
+        continue
+    name = t.get("name") or "?"
+    proto = t.get("proto") or "?"
+    url = t.get("public_url") or ""
+    addr = (t.get("config") or {}).get("addr") or ""
+    if url:
+        print("%s|%s|%s|%s" % (name, proto, url, addr))
+PYEOF
+    parsed="$(printf '%s' "$body" | python3 "$py_script" 2>/dev/null)" || parsed=""
+    rm -f "$py_script"
+    if [[ -n "$parsed" ]]; then
+      printf '\n当前在线隧道:\n'
+      while IFS='|' read -r name proto url addr; do
+        printf '  %-12s %-5s %s -> %s\n' "$name" "$proto" "$url" "$addr"
+      done <<< "$parsed"
+      printed=1
+    fi
+  fi
+
+  if (( ! printed )); then
+    # 无 python3 或解析失败：用 grep 兜底提取 public_url
+    local urls
+    urls="$(printf '%s' "$body" | grep -o '"public_url"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\(http[^"]*\)"/\1/')"
+    if [[ -n "$urls" ]]; then
+      printf '\n当前在线隧道公网地址:\n'
+      while IFS= read -r url; do
+        [[ -n "$url" ]] && printf '  %s\n' "$url"
+      done <<< "$urls"
+      printed=1
+    fi
+  fi
+
+  if (( ! printed )); then
+    warn "无法解析 4040 接口返回内容，请到 $STATUS_URL 查看"
   fi
 }
 
@@ -261,6 +334,8 @@ case "$ACTION" in
     log "启动 $SERVICE 并设置开机自启"
     systemctl enable --now "$SERVICE"
     systemctl --no-pager status "$SERVICE" || true
+    sleep 3
+    show_tunnel_urls
     ;;
   stop)
     log "停止 $SERVICE"
@@ -274,6 +349,8 @@ case "$ACTION" in
       log "未找到 $ENV_FILE，仅重启服务（保留现有 cpolar.yml）"
       systemctl restart "$SERVICE"
       systemctl --no-pager status "$SERVICE" || true
+      sleep 3
+      show_tunnel_urls
     fi
     ;;
   apply)
@@ -285,6 +362,9 @@ case "$ACTION" in
     ;;
   status)
     systemctl --no-pager status "$SERVICE" || true
+    ;;
+  tunnels)
+    show_tunnel_urls
     ;;
   logs)
     log "实时日志（Ctrl+C 退出）"

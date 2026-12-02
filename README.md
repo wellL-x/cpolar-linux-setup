@@ -151,6 +151,7 @@ sudo bash cpolarctl.sh restart      # 按 cpolar.env 重新生成配置并重启
 sudo bash cpolarctl.sh apply        # 同上，显式应用配置
 sudo bash cpolarctl.sh apply --no-restart  # 只生成配置，不重启
 sudo bash cpolarctl.sh status       # 查看状态
+sudo bash cpolarctl.sh tunnels      # 打印当前在线隧道的公网地址与端口
 sudo bash cpolarctl.sh logs         # 实时日志
 sudo bash cpolarctl.sh config-env   # 编辑 cpolar.env（参数文件）
 sudo bash cpolarctl.sh config       # 直接编辑 cpolar.yml（若有 cpolar.env，restart 会覆盖）
@@ -159,6 +160,15 @@ sudo bash cpolarctl.sh url          # 打印状态页与本地 Web UI 地址
 
 - 在线隧道列表：https://dashboard.cpolar.com/status
 - 本地管理界面：`http://<设备IP>:9200`，用 cpolar 账号登录
+
+`start` / `restart` / `apply` 成功后会等待 3 秒并自动尝试打印在线地址；也可随时用 `cpolarctl.sh tunnels` 单独查询。该查询读取本地 4040 inspect 接口（cpolar/ngrok 提供，官方文档未公开），输出示例：
+
+```text
+当前在线隧道:
+  ssh          tcp   tcp://6.tcp.cpolar.cn:12325 -> 22
+```
+
+若 4040 接口未启用或查询失败，脚本会降级提示到状态页查看，不影响服务运行。这是获取**随机地址**的自动方式；固定地址则直接来自 `cpolar.env`。
 
 ## 专业版配置要点
 
